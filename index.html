@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside a VPS</title>
+<meta name="claude:search" content="An interactive 3D explainer of how a Linode virtual private server works. The visitor sends requests through a rotating stack of layers, from firewall to host machine, and can scan ports, stop Nginx, add traffic, change plan, reboot and deploy a line of text. Dark, abstract and technical, with muted colours, optional sound and saved progress. Also: server simulator, p5.js animation.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wght@300;500&family=Saira:wght@300;400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#17141c;--deep:#110f15;--raise:#231f2a;--edge:#3b3544;--ink:#ece6ea;--dim:#aca3b1;--hot:#d9a08c;
+  --c0:#c98a9b;--c1:#93b59a;--c2:#cdb98a;--c3:#7fb0b5;--c4:#a79ccb;--c5:#c4907a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Saira,"Segoe UI",sans-serif;overflow-x:clip}
+h1{font-size:clamp(32px,5vw,50px);font-weight:300;line-height:1.05;margin:0}
+h2{font-size:21px;font-weight:600;line-height:1.2;margin:0 0 10px}
+p{margin:0 0 10px}
+.mono,#log,#stats dd{font-family:"Martian Mono",ui-monospace,Consolas,monospace}
+
+/* stage: the 3D scene. It stays pinned while the controls scroll under it on a phone */
+#stage{position:sticky;top:0;z-index:2;height:54vh;min-height:330px;max-height:560px;background:radial-gradient(circle at 58% 45%,#2a2433,var(--deep) 75%);overflow:hidden;border-bottom:1px solid var(--edge)}
+#view{position:absolute;inset:0;touch-action:pan-y;cursor:grab}
+#view:active{cursor:grabbing}
+#view canvas{display:block}
+#head{position:absolute;left:16px;top:12px;right:16px;pointer-events:none}
+#head p{color:var(--dim);max-width:34ch;margin-top:6px;display:none}
+.tag{position:absolute;left:8px;top:0;display:flex;align-items:center;min-height:32px;padding:0 8px;border:0;background:none;color:var(--c);font:400 14px/1.1 Saira,sans-serif;cursor:pointer;text-align:left;white-space:nowrap}
+.tag i{position:absolute;left:100%;top:50%;height:1px;background:var(--c);opacity:.45}
+.tag[aria-pressed=true]{color:var(--deep);background:var(--c);font-weight:600}
+.tag.net{pointer-events:none;color:var(--dim)}
+#say{position:absolute;left:0;right:0;bottom:0;margin:0;padding:8px 16px;background:rgb(17 15 21/.88);font-size:15px;line-height:1.35;min-height:57px;display:flex;align-items:center}
+
+#panel{padding:18px 16px 40px;max-width:680px;margin:auto}
+section{margin-bottom:28px}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 24px}
+#stats dt{color:var(--dim);font-size:13px}
+#stats dd{margin:0;font-size:15px;font-weight:500}
+button,input[type=text]{font:inherit;color:inherit}
+.row{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.btn{min-height:46px;padding:6px 12px;border:1px solid var(--edge);border-radius:3px;background:var(--raise);cursor:pointer;line-height:1.2}
+.btn:hover{border-color:var(--dim)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.main{grid-column:1/-1;background:var(--hot);border-color:var(--hot);color:#1d1210;font-weight:600;min-height:52px;font-size:18px}
+.btn[aria-pressed=true],.btn[aria-checked=true]{background:#3a4a4c;border-color:var(--c3)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+label{display:block}
+.field{margin-top:16px}
+.field label,.field .lab{display:flex;justify-content:space-between;gap:10px;margin-bottom:4px}
+output{font-family:"Martian Mono",monospace;font-size:13px;color:var(--c3)}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--c3)}
+input[type=text]{width:100%;min-height:46px;padding:0 12px;background:var(--deep);border:1px solid var(--edge);border-radius:3px;font-size:16px}
+.join{display:grid;grid-template-columns:1fr auto;gap:8px}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.three small{display:block;color:var(--dim);font-size:13px}
+#info{border-top:3px solid var(--c);padding-top:12px;min-height:178px}
+#info h2{color:var(--c)}
+#fact{color:var(--dim)}
+#log{height:210px;overflow-y:auto;margin:0;padding:12px;list-style:none;background:var(--deep);font-size:13px;font-weight:300;line-height:1.65;overflow-wrap:anywhere}
+#log .bad{color:var(--c0)}#log .good{color:var(--c1)}#log .sys{color:var(--c2)}
+#log time{color:#8c8393;margin-right:8px}
+#tries{list-style:none;margin:0;padding:0}
+#tries li{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:9px 0;border-top:1px solid var(--edge)}
+#tries li::before{content:"";width:14px;height:14px;margin-top:5px;border:1px solid var(--dim);transform:rotate(45deg)}
+#tries li.done::before{background:var(--c1);border-color:var(--c1)}
+#tries span{color:var(--dim);display:block;font-size:15px}
+#tries li.done b{color:var(--c1)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+summary::before{content:"+";width:22px;font-weight:300;font-size:22px}
+details[open] summary::before{content:"–"}
+details li{margin-bottom:7px}
+details ul{padding-left:20px;color:var(--dim)}
+
+@media(min-width:900px){
+  html,body{height:100%}
+  #app{display:grid;grid-template-columns:minmax(0,1fr) 410px;height:100%}
+  #stage{position:relative;height:100%;max-height:none;border:0}
+  #panel{height:100%;overflow-y:auto;border-left:1px solid var(--edge);padding:26px 24px 40px;margin:0}
+  #head{left:32px;top:26px}#head p{display:block}
+  .tag{left:24px;font-size:16px}
+  #say{padding:14px 32px;font-size:18px}
+}
+@media(min-width:900px) and (max-height:840px){#head p{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="view" tabindex="0" role="img" aria-label="3D stack of server layers. Left and right arrow keys rotate it."></div>
+    <div id="head"><h1>Inside a VPS</h1><p>A Linode server, taken apart. Send something through it, then try to break it.</p></div>
+    <div id="tags"></div>
+    <p id="say" aria-live="polite">Drag to turn the stack. Tap a layer to see what it does.</p>
+  </div>
+
+  <main id="panel">
+    <dl id="stats">
+      <div><dt>CPU</dt><dd id="sCpu">0%</dd></div>
+      <div><dt>Waiting</dt><dd id="sQ">0</dd></div>
+      <div><dt>In RAM</dt><dd id="sRam">0 files</dd></div>
+      <div><dt>Uptime</dt><dd id="sUp">0:00</dd></div>
+    </dl>
+
+    <section>
+      <div class="row">
+        <button class="btn main" id="bReq">Send a request</button>
+        <button class="btn" id="bScan">Scan its ports</button>
+        <button class="btn" id="bReboot">Reboot</button>
+        <button class="btn" id="bFw" aria-pressed="true">Firewall on</button>
+        <button class="btn" id="bNg" aria-pressed="true">Nginx running</button>
+      </div>
+      <div class="field"><label for="rT">Visitors <output id="oT"></output></label>
+        <input type="range" id="rT" min="0" max="400" step="10"></div>
+      <div class="field"><div class="lab">Plan size</div><div class="three" id="plans" role="radiogroup" aria-label="Plan size"></div></div>
+      <form class="field" id="fDep"><label for="iLine">Deploy a line of text to the page</label>
+        <div class="join"><input type="text" id="iLine" maxlength="60" autocomplete="off" placeholder="Type anything"><button class="btn">Deploy</button></div></form>
+    </section>
+
+    <section id="info"><h2 id="iName"></h2><p id="iText"></p><p id="fact"></p></section>
+
+    <section><h2>Server log</h2><ol id="log" tabindex="0" aria-label="Server log"></ol></section>
+
+    <section><h2>Things to try</h2><ul id="tries"></ul></section>
+
+    <section><h2>View</h2>
+      <div class="row">
+        <button class="btn" id="bSnd" aria-pressed="false">Sound off</button>
+        <button class="btn" id="bSlow" aria-pressed="false">Slow motion</button>
+        <button class="btn" id="bWire" aria-pressed="false">Wireframe</button>
+        <button class="btn" id="bReset">Clear saved data</button>
+      </div>
+      <div class="field"><label for="rG">Pull the layers apart</label><input type="range" id="rG" min="34" max="92"></div>
+    </section>
+
+    <details><summary>What is real here and what is simplified</summary><ul>
+      <li>This is a simulation. It is not connected to any server, and the port scan touches nothing.</li>
+      <li>The order of events is real: firewall, web server, kernel, memory, then disk. Physically, traffic also crosses the host machine and hypervisor on its way in; the stack leaves that out to stay readable.</li>
+      <li>The visitor limits are invented and set very low so you can see overload. A real small server can send far more plain files per second.</li>
+      <li>The 1 GB plan (1 vCPU, 25 GB) is from Akamai's documentation. The 2 GB and 4 GB sizes are typical figures and may have changed.</li>
+      <li>Your deployed line, settings and progress are saved in this browser only.</li>
+    </ul></details>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- 1. Content ---------- */
+const LAYERS = [
+  {name:'Firewall', c:'#c98a9b', text:'A filter in front of the server. Every connection asks for a numbered port, and only the ports on the allow list get through. A Linode Cloud Firewall sits on the network, so blocked traffic never reaches your machine.',
+   fact:()=> S.fw ? 'Open now: 22 (SSH), 80 (HTTP), 443 (HTTPS).' : 'It is off. Every port is reachable.'},
+  {name:'Nginx', c:'#93b59a', text:'The web server. It accepts the visitor’s request, works out which file or app should answer, and sends the reply. A few worker processes each juggle many visitors at once.',
+   fact:()=> S.nginx ? 'Running, and listening on ports 80 and 443.' : 'Stopped. The machine is healthy, but nobody is answering the door.'},
+  {name:'Linux', c:'#cdb98a', text:'The operating system. Its kernel shares out processor time, memory, files and network connections, so programs like Nginx never touch the hardware directly.',
+   fact:()=> 'It keeps recently used files in spare RAM. Files there now: ' + (cache.size ? [...cache].join(', ') : 'none') + '.'},
+  {name:'Your slice', c:'#7fb0b5', text:'The virtual hardware you rent: vCPUs (tall blocks), RAM (small cells) and disk (long bars). Linux believes it is a whole computer. RAM is fast and forgets on reboot. Disk is slower and remembers.',
+   fact:()=> PLANS[S.plan].gb + ' GB RAM, ' + PLANS[S.plan].cpu + ' vCPU, ' + PLANS[S.plan].disk + ' GB disk.'},
+  {name:'Hypervisor', c:'#a79ccb', text:'KVM, the software that divides one physical machine into many virtual ones and keeps them apart. The dim towers are other customers. You share the building, not the rooms.',
+   fact:()=> 'On a shared plan, busy neighbours can slow you a little. Right now they are costing you about ' + Math.round(steal*100) + '% (simulated).'},
+  {name:'Host machine', c:'#c4907a', text:'The real computer in a data center: processors, memory sticks and solid-state drives. If your server is a flat, this is the building.',
+   fact:()=> 'Your reboot button restarts your slice only. This machine keeps running.'}
+];
+const PLANS = [{gb:1,cpu:1,disk:25},{gb:2,cpu:1,disk:50},{gb:4,cpu:2,disk:80}];
+const TRIES = [
+  ['trace','Follow one request','Send a request and watch it travel down and back.'],
+  ['ram','Get an answer from memory','Send the same request twice. The second one skips the disk.'],
+  ['scan','Turn a port scan away','Scan the ports with the firewall on, then off.'],
+  ['stop','Take the site down','Stop Nginx, then send a request.'],
+  ['over','Overload it, then fix it','Raise visitors until a queue builds. Which plan size helps?'],
+  ['disk','Prove the disk remembers','Deploy a line, reboot, then send a request.']
+];
+const FILES = ['index.html','style.css','sketch.js'];
+const PORTS = [22,80,443,23,3306,8080];
+const OPEN = [22,80,443];
+
+/* ---------- 2. Saved data (localStorage) ---------- */
+const KEY = 'inside-a-vps-1';
+const FRESH = {plan:0, fw:true, nginx:true, traffic:0, gap:64, line:'', draft:'', sound:false, slow:false, wire:false, done:{}};
+let S = {...FRESH};
+try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && typeof o === 'object') S = {...FRESH, ...o, done:{...o.done}}; } catch {}
+if (!PLANS[S.plan]) S.plan = 0;
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+
+/* ---------- 3. Things that vanish on reboot, like real RAM ---------- */
+const cache = new Set();
+let up = 0, queue = 0, load = 0, steal = .04, power = 'up', rebooted = false, wasOver = false;
+let sel = 3, packets = [], emit = 0, clock = 0;
+const lit = [1,1,1,1,1,1];        // how "switched on" each layer looks, 0 to 1
+const flash = [0,0,0,0,0,0];      // short glow when something passes
+const want = [1,1,1,1,1,1];
+let timers = [];
+const after = (sec, fn) => timers.push({at:clock+sec, fn});
+
+/* ---------- 4. Small helpers ---------- */
+function say(t){ $('say').textContent = t; }
+function log(t, cls=''){
+  const li = document.createElement('li'), tm = document.createElement('time');
+  tm.textContent = mmss(up); li.className = cls; li.append(tm, t);
+  const L = $('log'); L.append(li);
+  while (L.children.length > 60) L.firstChild.remove();
+  L.scrollTop = L.scrollHeight;
+}
+const mmss = s => Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0');
+function done(k){
+  if (S.done[k]) return;
+  S.done[k] = 1; save(); drawTries(); chord([0,4,7,12]);
+  if (TRIES.every(t => S.done[t[0]])) say('All six done. You now know what your server does all day.');
+}
+
+/* ---------- 5. Sound: tiny synth, off until asked for ---------- */
+let ac = null, hum = null;
+function audio(){
+  if (!S.sound) return null;
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ac.createOscillator(), f = ac.createBiquadFilter(); hum = ac.createGain();
+      o.type = 'sawtooth'; o.frequency.value = 55; f.frequency.value = 160; hum.gain.value = 0;
+      o.connect(f).connect(hum).connect(ac.destination); o.start();
+    }
+    if (ac.state === 'suspended') ac.resume().catch(()=>{});
+  } catch { ac = null; }
+  return ac;
+}
+function blip(semi, len=.16, type='sine', vol=.07){
+  const a = S.sound && ac; if (!a || a.state !== 'running') return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
+  o.type = type; o.frequency.value = 220 * 2**(semi/12);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t+len);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t+len);
+}
+const chord = ns => ns.forEach((n,i) => setTimeout(() => blip(n+12,.5), i*80));
+const NOTES = [19,15,12,7,3,0];
+
+/* ---------- 6. Where things sit in 3D. Layer 0 is the top ---------- */
+const layerY = i => (i - 2.5) * S.gap;
+const NET = -1;
+const portX = n => { const i = PORTS.indexOf(n); return {x:-50+(i%3)*50, z:i<3?-30:36}; };
+const at = (layer,x,z,note) => ({layer,x,z,note});
+const DISK = [62,30], RAM = [-40,45], CPU = [-50,-55];
+const pos = p => ({x:p.x, z:p.z, y: p.layer===NET ? layerY(0)-88 : layerY(p.layer)-22});
+
+/* A packet is a list of stops. "note" is what the caption says on arrival. */
+function send(stops, o={}){ packets.push({stops, i:0, t:0, v:o.v||1.15, c:o.c||'#ece6ea', big:!!o.big, end:o.end}); }
+
+function request(){
+  if (power !== 'up') {
+    send([at(NET,0,-30), at(0,0,-30,'The firewall lets it in, but the server behind it is off.'), at(0,0,-30)], {big:true, c:'#c98a9b', end(){ log('request timed out, server is rebooting','bad'); say('No answer. The browser waits, then gives up.'); }});
+    return;
+  }
+  const p = portX(443), home = at(NET,p.x,p.z);
+  const go = [home, at(0,p.x,p.z,'Port 443 is on the allow list, so the firewall lets the request through.')];
+  if (!S.nginx) {
+    go.push(at(2,p.x,p.z,'Linux looks for a program listening on port 443. There isn’t one.'), at(0,p.x,p.z), home);
+    send(go, {big:true, c:'#c98a9b', end(){ log('GET /index.html: connection refused','bad'); say('“Connection refused.” The server is alive, but Nginx is not there to answer.'); done('stop'); }});
+    return;
+  }
+  const hit = cache.has('index.html');
+  go.push(at(1,0,0,'A worker in Nginx picks it up: they want index.html.'),
+          at(2,0,0,'Nginx asks the Linux kernel to open the file.'),
+          at(3,...CPU,'Your vCPU does the work, on time shared out by the hypervisor.'),
+          at(3,...RAM, hit ? 'The file is still in RAM from last time. No disk needed.' : 'Is it in RAM? Not yet.'));
+  if (!hit) go.push(at(3,...DISK,'So Linux reads it from disk, the slower route.'), at(3,...RAM,'It keeps a copy in RAM for the next visitor.'));
+  go.push(at(2,0,0), at(1,0,0,'Nginx sends the reply back up.'), at(0,p.x,p.z), home);
+  send(go, {big:true, c:'#f0d9b8', end(){
+    log('GET /index.html 200, from ' + (hit?'RAM':'disk'), 'good');
+    say(S.line ? 'Page delivered. It says: “' + S.line + '”' : 'Page delivered, from ' + (hit?'RAM. That was the short route.':'disk. Send it again and compare.'));
+    if (power === 'up') cache.add('index.html');
+    done('trace'); if (hit) done('ram'); if (S.line && rebooted) done('disk'); info();
+  }});
+}
+
+/* Crowd traffic: each dot stands for many visitors */
+function crowd(){
+  const p = portX(443), f = FILES[Math.floor(Math.random()*3)], hit = cache.has(f), j = () => Math.random()*24-12;
+  const a = at(NET, p.x+j()*5, p.z+j()*5);
+  if (!S.nginx) return send([a, at(0,p.x,p.z), at(2,p.x,p.z), at(0,p.x,p.z), a], {c:'#c98a9b', v:1.8});
+  const s = [a, at(0,p.x,p.z), at(1,j(),j()), at(3,...CPU), at(3,RAM[0]+j(),RAM[1]+j())];
+  if (!hit) s.push(at(3,...DISK));
+  s.push(at(1,j(),j()), at(0,p.x,p.z), a);
+  send(s, {c:'#93b59a', v:1.9, end(){ if (power === 'up') cache.add(f); }});
+}
+
+function scan(){
+  log('port scan: 23, 3306, 8080','sys');
+  [23,3306,8080].forEach((n,k) => after(k*.45, () => {
+    const p = portX(n), a = at(NET,p.x*1.6,p.z*1.6), fw = S.fw, off = power !== 'up';
+    const stops = fw ? [a, at(0,p.x,p.z,'Port '+n+' is not on the list. The firewall drops it.'), a]
+      : [a, at(0,p.x,p.z,'No firewall, so the probe walks straight in.'), at(2,p.x,p.z,'Linux finds nothing listening on port '+n+' and refuses.'), at(0,p.x,p.z), a];
+    send(stops, {big:true, c:'#c98a9b', v:1.3, end(){
+      log(fw ? 'port '+n+' dropped by firewall' : off ? 'port '+n+': no answer, server is off' : 'port '+n+' reached the server, refused', fw?'good':'bad');
+      if (n === 8080) { fw ? done('scan') : say('Nothing was listening this time. If a database had been, it would have been exposed.'); }
+    }});
+  }));
+}
+
+function deploy(text){
+  if (power !== 'up') { say('The server is still starting. Try again in a moment.'); return false; }
+  const p = portX(22), a = at(NET,p.x,p.z);
+  send([a, at(0,p.x,p.z,'Your files arrive through port 22, over an encrypted SSH connection.'), at(2,0,0,'Linux checks who you are and takes the file.'),
+        at(3,...RAM,'It lands in RAM first.'), at(3,...DISK,'Then it is written to disk, where it stays.')], {big:true, c:'#a79ccb', end(){
+    if (power !== 'up') return log('deploy failed, server went down','bad');
+    S.line = text; rebooted = false; save(); cache.add('index.html'); info();
+    log('index.html written to disk','sys'); say('Deployed. Reboot the server and see if it survives.');
+  }});
+  return true;
+}
+
+function reboot(why){
+  if (power !== 'up') return;
+  power = 'down'; if (packets.some(p => p.big)) log('open connections dropped','bad');
+  packets = []; queue = 0; buttons();
+  log(why || 'reboot requested','sys'); say('Shutting down. Everything in RAM is about to be forgotten.');
+  after(.3, () => { want[1]=0; blip(7,.3,'triangle'); });
+  after(.8, () => { want[2]=0; blip(3,.3,'triangle'); });
+  after(1.3, () => { want[3]=0; cache.clear(); up = 0; blip(-5,.6,'triangle'); info(); say('RAM is empty. The disk still holds every file.'); });
+  after(2.6, () => { want[3]=1; log('virtual hardware on','sys'); blip(0,.3); });
+  after(3.3, () => { want[2]=1; log('Linux kernel started','sys'); blip(5,.3); });
+  after(4.2, () => { want[1]=1; S.nginx = true; power = 'up'; rebooted = true; save(); log('nginx started','sys'); chord([0,7,12]); buttons(); info(); say('Back up. Nginx starts by itself because it is set to run at boot.'); });
+}
+
+/* ---------- 7. One step of the simulation ---------- */
+function step(dt){
+  clock += dt; if (want[3]) up += dt;
+  const due = timers.filter(t => t.at <= clock); timers = timers.filter(t => t.at > clock); due.forEach(t => t.fn());
+  for (let i=0;i<6;i++){
+    const target = i===0 ? (S.fw?1:.25) : i===1 ? (S.nginx?want[1]:.15*want[1]) : want[i];
+    lit[i] += (target-lit[i]) * Math.min(1,dt*6); flash[i] *= Math.exp(-dt*4);
+  }
+  steal = .06 + .05*Math.sin(clock*.35);
+  const cap = 150 * PLANS[S.plan].cpu * (1-steal);
+  const serving = power==='up' && S.nginx, over = serving && S.traffic > cap;
+  const goal = serving ? Math.min(1, S.traffic/cap) : 0;
+  load += (goal-load) * Math.min(1,dt*3);
+  if (serving) queue = Math.max(0, Math.min(999, queue + (S.traffic-cap)*dt*.35)); else queue = 0;
+  if (over && queue > 40 && !wasOver) { wasOver = true; log('requests queueing, CPU at 100%','bad'); say('Visitors arrive faster than the CPU can answer, so a queue builds.'); }
+  if (wasOver && serving && !over && queue === 0) {
+    wasOver = false; log('queue cleared','good'); say('Queue cleared.');
+    if (S.plan === 2 && S.traffic > 150) done('over');
+  }
+  if (S.traffic && power !== 'down') {
+    emit += dt * Math.min(7, .8 + S.traffic/45);
+    while (emit > 1) { emit--; if (packets.length < 22) crowd(); }
+  }
+  for (const p of packets) {
+    const drag = p.big ? 1 : 1 - .55*Math.min(1,queue/300);
+    p.t += dt * p.v * drag * (S.slow ? .4 : 1);
+    if (p.t >= 1) {
+      p.t = 0; p.i++;
+      const s = p.stops[p.i];
+      if (s.layer >= 0) { flash[s.layer] = p.big ? 1 : Math.max(flash[s.layer],.35); if (p.big) blip(NOTES[s.layer]+12); }
+      if (p.big && s.note) say(s.note);
+      if (p.i >= p.stops.length-1) { p.dead = true; if (p.end) p.end(); }
+    }
+  }
+  packets = packets.filter(p => !p.dead);
+  if (hum && ac) hum.gain.setTargetAtTime(S.sound && want[3] ? .015+.05*load : 0, ac.currentTime, .2);
+}
+
+/* ---------- 8. Controls ---------- */
+function press(id, on, text){ $(id).setAttribute('aria-pressed', on); if (text) $(id).textContent = text; }
+function buttons(){
+  press('bFw', S.fw, S.fw?'Firewall on':'Firewall off');
+  press('bNg', S.nginx && power==='up', power!=='up' ? 'Nginx starting' : S.nginx?'Nginx running':'Nginx stopped');
+  press('bSnd', S.sound, S.sound?'Sound on':'Sound off'); press('bSlow', S.slow); press('bWire', S.wire);
+  $('bReboot').disabled = $('bNg').disabled = power !== 'up';
+  $('oT').textContent = S.traffic + ' / second';
+  document.querySelectorAll('#plans button').forEach((b,i) => { b.setAttribute('aria-checked', i===S.plan); b.disabled = power !== 'up'; });
+}
+function info(){
+  const L = LAYERS[sel]; $('info').style.setProperty('--c', L.c);
+  $('iName').textContent = L.name; $('iText').textContent = L.text; $('fact').textContent = L.fact();
+  document.querySelectorAll('.tag[data-i]').forEach(t => t.setAttribute('aria-pressed', +t.dataset.i === sel));
+}
+function pick(i){ sel = i; flash[i] = 1; blip(NOTES[i]); info(); say(LAYERS[i].name + ': ' + LAYERS[i].text.split('. ')[0].replace(/\.$/,'') + '.'); }
+function drawTries(){ $('tries').innerHTML = TRIES.map(t => `<li class="${S.done[t[0]]?'done':''}"><div><b>${t[1]}${S.done[t[0]]?' (done)':''}</b><span>${t[2]}</span></div></li>`).join(''); }
+
+$('plans').innerHTML = PLANS.map(p => `<button type="button" class="btn" role="radio">${p.gb} GB<small>${p.cpu} vCPU</small></button>`).join('');
+document.querySelectorAll('#plans button').forEach((b,i) => b.onclick = () => {
+  if (i === S.plan || power !== 'up') return;
+  S.plan = i; save(); reboot('resizing to ' + PLANS[i].gb + ' GB, needs a restart');
+});
+$('tags').innerHTML = LAYERS.map((l,i) => `<button class="tag" data-i="${i}" style="--c:${l.c}">${l.name}<i></i></button>`).join('') + '<span class="tag net" id="netTag">Internet</span>';
+document.querySelectorAll('.tag[data-i]').forEach(t => t.onclick = () => pick(+t.dataset.i));
+$('bReq').onclick = () => { if (packets.filter(p => p.big).length < 6) request(); };
+$('bScan').onclick = () => { if (packets.filter(p => p.big).length < 6) scan(); };
+$('bReboot').onclick = () => reboot();
+$('bFw').onclick = () => { S.fw = !S.fw; save(); buttons(); info(); log('firewall ' + (S.fw?'on':'off'),'sys'); blip(S.fw?12:5); say(S.fw ? 'Firewall on: only ports 22, 80 and 443 are open.' : 'Firewall off: every port is reachable.'); };
+$('bNg').onclick = () => { S.nginx = !S.nginx; save(); buttons(); info(); log('nginx ' + (S.nginx?'started':'stopped'),'sys'); blip(S.nginx?12:5); say(S.nginx ? 'Nginx is answering again.' : 'Nginx stopped. Send a request and see what a visitor gets.'); };
+$('rT').value = S.traffic; $('rT').oninput = e => { S.traffic = +e.target.value; save(); buttons(); };
+$('rG').value = S.gap; $('rG').oninput = e => { S.gap = +e.target.value; save(); };
+$('iLine').value = S.draft; $('iLine').oninput = e => { S.draft = e.target.value; save(); };
+$('fDep').onsubmit = e => { e.preventDefault(); const t = $('iLine').value.trim(); if (!t) { say('Type a line first, then deploy it.'); $('iLine').focus(); return; } if (deploy(t)) { $('iLine').value = S.draft = ''; save(); } };
+$('bSnd').onclick = () => { S.sound = !S.sound; save(); audio(); buttons(); if (S.sound) setTimeout(() => chord([0,7]), 60); };
+$('bSlow').onclick = () => { S.slow = !S.slow; save(); buttons(); };
+$('bWire').onclick = () => { S.wire = !S.wire; save(); buttons(); };
+let sure = 0;
+$('bReset').onclick = e => {
+  if (!sure) { e.target.textContent = 'Tap again to clear'; sure = setTimeout(() => { sure = 0; e.target.textContent = 'Clear saved data'; }, 3000); return; }
+  clearTimeout(sure); try { localStorage.removeItem(KEY); } catch {} location.reload();
+};
+addEventListener('pointerdown', () => audio());   // browsers only allow sound after a tap
+
+/* ---------- 9. Turning the stack ---------- */
+let ry = .7, rx = -.5, spin = 0, drag = null, touched = -9;
+const V = $('view');
+V.addEventListener('pointerdown', e => { drag = {x:e.clientX, y:e.clientY, far:0}; try { V.setPointerCapture(e.pointerId); } catch {} });
+V.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX-drag.x, dy = e.clientY-drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.abs(dx)+Math.abs(dy);
+  ry += dx*.009; spin = dx*.009; touched = performance.now()/1000;
+  if (e.pointerType === 'mouse') rx = Math.max(-1.15, Math.min(-.15, rx - dy*.006));
+});
+V.addEventListener('pointerup', e => {
+  if (drag && drag.far < 8) {
+    const y = e.clientY - V.getBoundingClientRect().top; let b = 0, bd = 1e9;
+    for (let i=0;i<6;i++) { const d = Math.abs(project(0,layerY(i),0).y - y); if (d < bd) { bd = d; b = i; } }
+    if (bd < 40) pick(b);
+  }
+  drag = null;
+});
+V.addEventListener('pointercancel', () => drag = null);
+V.addEventListener('keydown', e => { const d = {ArrowLeft:-.15, ArrowRight:.15}[e.key]; if (d) { ry += d; touched = performance.now()/1000; e.preventDefault(); } });
+
+/* The same maths p5 does, by hand, so HTML labels can follow 3D points */
+const CAM = 1100; let W = 1, H = 1, zoom = 1, ox = 0, oy = 0;
+function fit(){
+  W = V.clientWidth || 1; H = V.clientHeight || 1; const small = W < 600;
+  const tall = S.gap*5*Math.cos(rx) + 290;
+  zoom = Math.min((W - (small?96:190)) / 350, (H - (small?85:150)) / tall, 1.7);
+  ox = small ? 46 : 62; oy = (small ? 4 : 20) + 22*zoom;
+}
+function project(x,y,z){
+  const x1 = x*Math.cos(ry)+z*Math.sin(ry), z1 = -x*Math.sin(ry)+z*Math.cos(ry);
+  const y2 = y*Math.cos(rx)-z1*Math.sin(rx), z2 = y*Math.sin(rx)+z1*Math.cos(rx), k = CAM/(CAM-z2*zoom);
+  return {x: W/2+(ox+x1*zoom)*k, y: H/2+(oy+y2*zoom)*k};
+}
+function placeTags(){
+  document.querySelectorAll('.tag[data-i]').forEach(t => {
+    const i = +t.dataset.i, y = project(0,layerY(i),0).y;
+    let edge = 1e9; for (const [a,b] of [[-125,-125],[125,-125],[125,125],[-125,125]]) edge = Math.min(edge, project(a,layerY(i),b).x);
+    t.style.transform = `translateY(${(y-16).toFixed(1)}px)`;
+    t.lastChild.style.width = Math.max(0, edge - t.offsetLeft - t.offsetWidth) + 'px';
+  });
+  $('netTag').style.transform = `translateY(${(project(0,layerY(0)-88,0).y-16).toFixed(1)}px)`;
+}
+
+/* ---------- 10. Drawing with p5.js ---------- */
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const RGB = LAYERS.map(l => hex(l.c)), DARK = [30,26,37];
+const mix = (a,b,t) => a.map((v,i) => v+(b[i]-v)*t);
+
+function scene(p){
+  // one block: centre x/z, standing on height y, coloured between dark (0) and its layer colour (1)
+  const block = (x,y,z,w,h,d,c,k,line,alpha=255) => {
+    const col = mix(DARK,c,k);
+    p.push(); p.translate(x,y-h/2,z);
+    if (S.wire) { p.noFill(); p.stroke(...mix(DARK,c,Math.min(1,k+.25))); p.strokeWeight(1); }
+    else { p.fill(...col,alpha); if (line) { p.stroke(...mix(DARK,c,Math.min(1,k+.4))); p.strokeWeight(1); } else p.noStroke(); }
+    p.box(w,h,d); p.pop();
+  };
+  const T = clock;
+  for (let i=5;i>=0;i--) {
+    const c = RGB[i], y = layerY(i), on = lit[i], f = flash[i], b = (sel===i?.12:0) + f*.25;
+    block(0,y+7,0,250,7,250,c,.12+.14*on+b,true,125);   // glassy plate, so lower layers show through
+    if (i<5) for (const [a,d] of [[-118,-118],[118,-118],[118,118],[-118,118]]) block(a,y+S.gap,d,1.5,S.gap-7,1.5,c,.4);
+
+    if (i===0) for (const n of PORTS) {            // firewall: one gate per port
+      const q = portX(n), open = !S.fw || OPEN.includes(n);
+      for (const s of [-1,1]) { block(q.x+s*15,y,q.z,4,18,30,c,.35+.5*on+b); block(q.x,y,q.z+s*15,26,18,4,c,.3+.45*on+b); }
+      if (!open) block(q.x,y,q.z,34,24*on,34,c,.85*on+.1,true);   // a lid on closed ports
+    }
+    if (i===1) {                                   // nginx: a hub with four workers
+      p.push(); p.translate(0,y-16,0); p.rotateX(Math.PI/2); p.rotateZ(calm?0:T*.5*on);
+      if (S.wire) { p.noFill(); p.stroke(...c); } else { p.noStroke(); p.fill(...mix(DARK,c,.25+.5*on+b)); }
+      p.torus(46,7,24,8); p.pop();
+      for (let k=0;k<4;k++) { const a = k*Math.PI/2+Math.PI/4; block(Math.cos(a)*88,y,Math.sin(a)*88,26,8+on*(14+load*14*(1+Math.sin(T*6+k))/2),26,c,.2+.45*on+b,true); }
+    }
+    if (i===2) for (let a=0;a<5;a++) for (let d=0;d<5;d++) { // linux: a field of running processes
+      const w = calm?.5:(1+Math.sin(T*1.6+a*1.3+d*.9))/2;
+      block(-88+a*44,y,-88+d*44,20,3+on*(5+w*13+f*8),20,c,.12+on*(.2+w*.35)+b);
+    }
+    if (i===3) {                                   // your slice: cpu, ram, disk
+      const P = PLANS[S.plan], cells = P.gb*8, used = Math.min(cells, 3+cache.size+Math.round(queue/999*cells));
+      for (let k=0;k<P.cpu;k++) block(CPU[0]+(k?52:0)-(P.cpu>1?26:0),y,CPU[1],40,on*(18+load*26),40,load>.8?RGB[0]:c,.3+.3*on+load*.3+b,true);
+      for (let k=0;k<cells;k++) block(-104+(k%8)*18,y,15+Math.floor(k/8)*22,12,3+on*(k<used?14:4),16,c,k<used?.15+.6*on:.16);
+      const bars = Math.round(P.disk/5);
+      for (let k=0;k<bars;k++) block(80,y,-108+k*14,64,9,9,k===0&&S.line?RGB[2]:c,k<(S.line?3:2)?.6:.24);
+    }
+    if (i===4) {                                   // hypervisor: neighbours, and your plot
+      [[64,-62],[64,62],[-62,-62]].forEach(([a,d],n) => {
+        for (let k=0;k<3;k++) block(a,y-k*10,d,78,7,78,c,.16+.12*(calm?.5:(1+Math.sin(T*1.1+n*2-k*.7))/2)+b,k===2);
+      });
+      block(-62,y,62,84,5,84,RGB[3],.35+.35*lit[3],true);
+    }
+    if (i===5) {                                   // host: sockets, memory sticks, drives
+      for (const a of [-60,20]) { block(a,y,-50,58,9,58,c,.3+b,true); block(a,y-9,-50,36,5,36,c,.55+b); }
+      for (let k=0;k<8;k++) block(-104+k*16,y,52,6,20,92,c,.25+(k%2)*.12+b);
+      for (let k=0;k<6;k++) block(88,y,-95+k*38,50,11,26,c,.3+((Math.floor(T*4)+k*5)%7===0&&!calm?.35:0)+b);
+    }
+  }
+  for (let k=0;k<26;k++) {                         // the internet: a loose drifting ring
+    const a = k*2.4+(calm?0:T*.12), r = 40+(k*37%95);
+    block(Math.cos(a)*r,layerY(0)-84+(k%5)*7-14,Math.sin(a)*r,4,4,4,[172,163,177],.35+(k%3)*.2);
+  }
+  p.noLights();
+  const gl = p.drawingContext; gl.disable(gl.DEPTH_TEST);   // packets stay visible inside the stack
+  for (const q of packets) {
+    const A = pos(q.stops[q.i]), B = pos(q.stops[Math.min(q.i+1,q.stops.length-1)]), col = hex(q.c);
+    for (let k=(calm?1:q.big?7:3)-1;k>=0;k--) {
+      let t = Math.max(0,q.t-k*.045); t = calm ? 0 : t*t*(3-2*t);
+      const s = (q.big?13:6)*(1-k*.12);
+      p.push(); p.translate(A.x+(B.x-A.x)*t, A.y+(B.y-A.y)*t, A.z+(B.z-A.z)*t); p.rotateY(clock*2);
+      p.noStroke(); p.fill(...mix(col,DARK,k*.12)); p.box(s); p.pop();
+    }
+  }
+  gl.enable(gl.DEPTH_TEST);
+}
+
+function startP5(){
+  new p5(p => {
+    p.setup = () => {
+      fit(); p.pixelDensity(Math.min(devicePixelRatio||1,2));
+      p.setAttributes({antialias:true, alpha:true}); p.createCanvas(W,H,p.WEBGL);
+      const ro = new ResizeObserver(() => { fit(); p.resizeCanvas(W,H); }); ro.observe(V);
+    };
+    p.draw = () => {
+      fit(); p.clear();
+      p.perspective(2*Math.atan(H/2/CAM), W/H, 50, 4000); p.camera(0,0,CAM,0,0,0,0,1,0);
+      p.ambientLight(135); p.directionalLight(170,165,175,.5,.8,-.6);
+      p.translate(ox,oy,0); p.scale(zoom); p.rotateX(rx); p.rotateY(ry);
+      scene(p); placeTags();
+    };
+  }, V);
+}
+
+/* ---------- 11. Go ---------- */
+let last = performance.now(), slowUi = 0;
+function loop(now){
+  const dt = Math.min(.05,(now-last)/1000); last = now; step(dt);
+  if (!drag) { ry += spin; spin *= .93; if (!calm && now/1000-touched > 4) ry += dt*.09; }
+  if (now-slowUi > 250) {
+    slowUi = now; $('sCpu').textContent = Math.round(load*100)+'%'; $('sQ').textContent = Math.round(queue);
+    $('sRam').textContent = cache.size+(cache.size===1?' file':' files'); $('sUp').textContent = mmss(up);
+    $('sCpu').style.color = load>.8 ? 'var(--c0)' : ''; if (sel===4||sel===2) $('fact').textContent = LAYERS[sel].fact();
+  }
+  requestAnimationFrame(loop);
+}
+buttons(); info(); drawTries();
+log('server up, ' + PLANS[S.plan].gb + ' GB plan','sys');
+log(S.line ? 'found on disk: “' + S.line + '”' : 'disk mounted, RAM empty','sys');
+try { startP5(); } catch (err) { say('The 3D view could not start in this browser. The controls and log still work.'); fit(); placeTags(); }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

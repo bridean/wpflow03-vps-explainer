@@ -4,7 +4,7 @@ An interactive 3D explainer of how a Linode virtual private server works. Visito
 
 Status: first prototype, December 2026.
 
-Built with Claude Code: I set the concept, look and requirements and reviewed the result; Claude wrote the code.
+Built with Claude Code (within roughly 1 hour): I set the concept, look and requirements and reviewed the result; Claude wrote the code.
 
 ## Run it
 
